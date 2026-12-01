@@ -104,13 +104,20 @@ def allowed_hosts(request: SubRequest) -> list[str] | None:
     #  - `block_network` mark
     #  - CLI option
     #  - `vcr_config` fixture
-    allowed_hosts: list[str] | str | None = (
-        getattr(block_network, "kwargs", {}).get("allowed_hosts")
-        or request.config.getoption("--allowed-hosts")
-        or config.get("allowed_hosts")
+    allowed_hosts: list[str] | str | None = next(
+        (
+            candidate
+            for candidate in (
+                getattr(block_network, "kwargs", {}).get("allowed_hosts"),
+                request.config.getoption("--allowed-hosts"),
+                config.get("allowed_hosts"),
+            )
+            if candidate is not None
+        ),
+        None,
     )
     if isinstance(allowed_hosts, str):
-        allowed_hosts = allowed_hosts.split(",")
+        allowed_hosts = [host for host in allowed_hosts.split(",") if host]
     return allowed_hosts
 
 
