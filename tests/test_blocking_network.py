@@ -648,3 +648,52 @@ def test_invalid_transports(httpbin, operation, transports):
     with pytest.raises(ValueError):
         operation(transports=transports)
     socket_connect(httpbin.port)
+
+
+def test_empty_allowed_hosts_blocks_all(httpbin):
+    with (
+        blocking_context(allowed_hosts=[]),
+        pytest.raises(RuntimeError, match=r"^Network is disabled for host '127\.0\.0\.1'$"),
+    ):
+        socket_connect(httpbin.port)
+
+
+@pytest.mark.parametrize(
+    "marker, cmd_options, vcr_cfg",
+    (
+        pytest.param(
+            "@pytest.mark.block_network(allowed_hosts=[])",
+            ("--allowed-hosts=127.0.0.1",),
+            "",
+            id="mark_overrides_cli",
+        ),
+        pytest.param(
+            "@pytest.mark.block_network",
+            (),
+            "@pytest.fixture\ndef vcr_config():\n    return {'allowed_hosts': []}",
+            id="vcr_config_empty_list",
+        ),
+        pytest.param(
+            "@pytest.mark.block_network",
+            (),
+            "@pytest.fixture\ndef vcr_config():\n    return {'allowed_hosts': ''}",
+            id="vcr_config_empty_str",
+        ),
+    ),
+)
+def test_empty_allowed_hosts_in_pytest(testdir, marker, cmd_options, vcr_cfg):
+    testdir.makepyfile(
+        f"""
+import pytest
+import requests
+
+{vcr_cfg}
+
+{marker}
+def test_blocked(httpbin):
+    with pytest.raises(RuntimeError, match=r"^Network is disabled for host '127\\.0\\.0\\.1'$"):
+        requests.get(httpbin.url + "/ip")
+        """
+    )
+    result = testdir.runpytest(*cmd_options)
+    result.assert_outcomes(passed=1)

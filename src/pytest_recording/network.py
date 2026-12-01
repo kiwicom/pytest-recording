@@ -258,7 +258,7 @@ def is_private_ip(host: str | bytes | bytearray) -> bool:
 
 def is_host_in_allowed_hosts(host: str | bytes | bytearray, allowed_hosts: list[str] | None) -> bool:
     """Match provided host to a list of host regexps."""
-    if allowed_hosts is not None:
+    if allowed_hosts:
         combined = "(" + ")|(".join(allowed_hosts) + ")"
         return bool(re.match(combined, to_string(host)))
     return False

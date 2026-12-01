@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Passing an empty `allowed_hosts` list or string no longer allows connections to every host while network blocking is enabled.
+
 ## [0.15.0] - 2026-11-15
 
 ### Added
