@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Long or non-ASCII cassette filenames on filesystems with strict filename and path limits.
+
 ## [0.15.0] - 2026-11-15
 
 ### Added
