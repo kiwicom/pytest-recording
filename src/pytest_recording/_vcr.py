@@ -31,9 +31,38 @@ except (AttributeError, ValueError, OSError):
     MAX_FILENAME_LEN = 255
 
 
+def _get_filename_len(filename: str) -> int:
+    return len(os.fsencode(filename))
+
+
+def _get_long_path(path: str) -> str:
+    if os.name != "nt":
+        return path
+    path = os.path.abspath(path)
+    if path.startswith("\\\\?\\"):
+        return path
+    path_length = len(path.encode("utf-16-le", errors="surrogatepass")) // 2
+    if path_length < 260 and not path.startswith("\\\\"):
+        return path
+    return f"\\\\?\\UNC\\{path[2:]}" if path.startswith("\\\\") else f"\\\\?\\{path}"
+
+
+def _shorten_cassette_name(cassette_name: str, suffix: str) -> str:
+    final_name = cassette_name if cassette_name.endswith(suffix) else f"{cassette_name}{suffix}"
+    if _get_filename_len(final_name) <= MAX_FILENAME_LEN:
+        return cassette_name
+    name_without_suffix = cassette_name.removesuffix(suffix)
+    hash_part = hashlib.md5(cassette_name.encode()).hexdigest()
+    max_prefix_len = MAX_FILENAME_LEN - _get_filename_len(suffix) - len(hash_part) - 3
+    prefix = name_without_suffix
+    while _get_filename_len(prefix) > max_prefix_len:
+        prefix = prefix[:-1]
+    return f"{prefix}...{hash_part}"
+
+
 def load_cassette(cassette_path: str, serializer: ModuleType) -> tuple[list[Any], list[Any]]:
     try:
-        with open(cassette_path, encoding="utf8") as f:
+        with open(_get_long_path(cassette_path), encoding="utf8") as f:
             cassette_content = f.read()
     except OSError:
         return [], []
@@ -46,6 +75,10 @@ class CombinedPersister(FilesystemPersister):  # type: ignore[misc]
     """Load extra cassettes, but saves only the first one."""
 
     extra_paths: list[str]
+
+    @staticmethod
+    def save_cassette(cassette_path: str, cassette_dict: dict[str, Any], serializer: ModuleType) -> None:
+        FilesystemPersister.save_cassette(_get_long_path(cassette_path), cassette_dict, serializer)
 
     def load_cassette(self, cassette_path: str, serializer: ModuleType) -> tuple[list[Any], list[Any]]:
         all_paths = chain.from_iterable(((cassette_path,), self.extra_paths))
@@ -76,11 +109,8 @@ def use_cassette(
     merged_config = merge_kwargs(config, markers)
 
     # Check `default_cassette` to prevent it from being too long.
-    suffix = merged_config.get("serializer", ".yaml")
-    if len(default_cassette) + len(suffix) > MAX_FILENAME_LEN:
-        hash_part = hashlib.md5(default_cassette.encode()).hexdigest()
-        prefix = default_cassette[: MAX_FILENAME_LEN - len(suffix) - len(hash_part) - 3]
-        default_cassette = f"{prefix}...{hash_part}"
+    suffix = f".{merged_config.get('serializer', 'yaml')}"
+    default_cassette = _shorten_cassette_name(default_cassette, suffix)
 
     if "record_mode" in merged_config:
         record_mode = merged_config["record_mode"]
@@ -88,7 +118,7 @@ def use_cassette(
     if record_mode == "rewrite":
         path = path_transformer(os.path.join(vcr_cassette_dir, default_cassette))
         try:
-            os.remove(path)
+            os.remove(_get_long_path(path))
         except FileNotFoundError:
             pass
         except OSError as exc:

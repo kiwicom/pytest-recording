@@ -1,9 +1,14 @@
+import hashlib
 import json
+import os
 import string
 from typing import Any
 
 import pytest
 import yaml
+from vcr.request import Request
+
+from pytest_recording._vcr import MAX_FILENAME_LEN, _get_long_path, _shorten_cassette_name, use_cassette
 
 
 def test_cassette_recording(testdir):
@@ -539,7 +544,7 @@ def test_long_cassette_name(testdir):
 import pytest
 import requests
 
-@pytest.mark.vcr
+@pytest.mark.vcr(match_on=("method", "scheme", "host", "path", "query"))
 @pytest.mark.parametrize(
     "data",
     [
@@ -555,7 +560,116 @@ def test_with_parametrize(httpbin,data):
     result = testdir.runpytest("--record-mode=all")
     result.assert_outcomes(passed=1)
 
-    cassette_path = testdir.tmpdir.join(
-        "cassettes/test_long_cassette_name/test_with_parametrize[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg...e6273968ceb1173c9b9ca1a67463cdd4.yaml"
-    )
-    assert cassette_path.size()
+    cassettes_dir = testdir.tmpdir.join("cassettes/test_long_cassette_name")
+    assert len(cassettes_dir.listdir()) == 1
+    result = testdir.runpytest()
+    result.assert_outcomes(passed=1)
+
+
+@pytest.mark.parametrize("serializer", ("yaml", "json"))
+@pytest.mark.parametrize("encoded_length", (254, 255, 256))
+@pytest.mark.parametrize("explicit_suffix", (False, True))
+def test_cassette_filename_boundaries(tmp_path, pytestconfig, serializer, encoded_length, explicit_suffix):
+    suffix = f".{serializer}"
+    name = "x" * (encoded_length - len(os.fsencode(suffix)))
+    if explicit_suffix:
+        name += suffix
+    with use_cassette(name, str(tmp_path), "all", [], {"serializer": serializer}, pytestconfig) as cassette:
+        cassette.dirty = True
+
+    cassette_name = next(tmp_path.iterdir()).name
+    assert cassette_name.endswith(suffix)
+    assert len(os.fsencode(cassette_name)) <= MAX_FILENAME_LEN
+    if encoded_length <= MAX_FILENAME_LEN:
+        assert cassette_name == (name if explicit_suffix else f"{name}{suffix}")
+
+
+@pytest.mark.parametrize("encoded_length", (254, 255, 256))
+def test_non_ascii_cassette_filename_boundaries(encoded_length):
+    suffix = ".yaml"
+    name = "\u00e9" + "x" * (encoded_length - len(os.fsencode(suffix)) - len(os.fsencode("\u00e9")))
+    shortened = _shorten_cassette_name(name, suffix)
+    filename = shortened if shortened.endswith(suffix) else f"{shortened}{suffix}"
+    assert len(os.fsencode(filename)) <= MAX_FILENAME_LEN
+    assert os.fsdecode(os.fsencode(filename)) == filename
+    if encoded_length <= MAX_FILENAME_LEN:
+        assert shortened == name
+    else:
+        assert shortened.endswith(hashlib.md5(name.encode()).hexdigest())
+
+
+def test_distinct_long_cassette_names_keep_distinct_hashes():
+    suffix = ".yaml"
+    first = _shorten_cassette_name("x" * 300 + "a", suffix)
+    second = _shorten_cassette_name("x" * 300 + "b", suffix)
+    assert first != second
+    assert first.endswith(hashlib.md5(("x" * 300 + "a").encode()).hexdigest())
+    assert second.endswith(hashlib.md5(("x" * 300 + "b").encode()).hexdigest())
+
+
+@pytest.mark.parametrize(("name", "expected"), (("", ""), ("a", "a"), ("already.yaml", "already.yaml")))
+def test_short_or_existing_cassette_names_are_unchanged(name, expected):
+    assert _shorten_cassette_name(name, ".yaml") == expected
+
+
+def test_empty_cassette_name_fails_without_writing(tmp_path, pytestconfig):
+    with (
+        pytest.raises(TypeError, match="needs a path"),
+        use_cassette("", str(tmp_path), "all", [], {}, pytestconfig),
+    ):
+        pass
+    assert not list(tmp_path.iterdir())
+
+
+def test_invalid_cassette_path_fails_without_writing(tmp_path, pytestconfig):
+    with (
+        pytest.raises(ValueError, match="null character"),
+        use_cassette("invalid\0name", str(tmp_path), "all", [], {}, pytestconfig),
+    ):
+        pass
+    assert not list(tmp_path.iterdir())
+
+
+def _record_and_replay(cassette_dir, name, pytestconfig, markers=()):
+    request = Request("GET", "https://example.com/", None, {})
+    response = {"status": {"code": 200, "message": "OK"}, "headers": {}, "body": {"string": b"ok"}}
+    with use_cassette(name, cassette_dir, "all", list(markers), {}, pytestconfig) as cassette:
+        cassette.append(request, response)
+    with use_cassette(name, cassette_dir, "none", list(markers), {}, pytestconfig) as cassette:
+        assert cassette.play_response(request) == response
+
+
+def test_cassette_paths_record_and_replay(tmp_path, pytestconfig, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _record_and_replay("relative path with \u00e9", "library", pytestconfig)
+    absolute_dir = tmp_path / "absolute path with \u00e9"
+    _record_and_replay(str(absolute_dir), "library", pytestconfig)
+    long_dir = tmp_path.joinpath(*(f"long-component-{index}-" + "x" * 30 for index in range(8)))
+    _record_and_replay(str(long_dir), "library", pytestconfig)
+
+
+def test_extra_cassette_record_and_replay(tmp_path, pytestconfig):
+    request = Request("GET", "https://extra.example/", None, {})
+    response = {"status": {"code": 200, "message": "OK"}, "headers": {}, "body": {"string": b"extra"}}
+    extra_path = tmp_path / "shared extra.yaml"
+    with use_cassette(str(extra_path), str(tmp_path), "all", [], {}, pytestconfig) as cassette:
+        cassette.append(request, response)
+    marker = pytest.mark.vcr(str(extra_path)).mark
+    with use_cassette("missing-default", str(tmp_path), "none", [marker], {}, pytestconfig) as cassette:
+        assert cassette.play_response(request) == response
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path prefix behavior")
+@pytest.mark.parametrize(
+    ("path", "expected_prefix"),
+    (
+        (r"C:\cassettes\space here", r"C:\cassettes\space here"),
+        (r"\\server\share\cassettes", r"\\?\UNC\server\share\cassettes"),
+        (r"\\?\C:\cassettes", r"\\?\C:\cassettes"),
+        (r"\\?\UNC\server\share\cassettes", r"\\?\UNC\server\share\cassettes"),
+        ("C:\\" + "x" * 270, "\\\\?\\C:\\" + "x" * 270),
+        ("C:\\" + "\U0001f40d" * 130, "\\\\?\\C:\\" + "\U0001f40d" * 130),
+    ),
+)
+def test_get_long_path(path, expected_prefix):
+    assert _get_long_path(path) == expected_prefix
