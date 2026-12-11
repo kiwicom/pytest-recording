@@ -550,6 +550,55 @@ def test_event_loop_can_be_created_while_network_is_blocked():
         loop.close()
 
 
+@pytest.fixture
+def listener():
+    sock = socket(AF_INET, SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    yield sock
+    sock.close()
+
+
+def run_on_default_event_loop(coroutine_function, *args):
+    # The loop the platform uses by default: the proactor one on Windows, a selector one elsewhere.
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coroutine_function(*args))
+    finally:
+        loop.close()
+
+
+async def open_stream(address):
+    _, writer = await asyncio.open_connection(*address)
+    writer.close()
+    await writer.wait_closed()
+
+
+async def open_datagram(address):
+    transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
+        asyncio.DatagramProtocol, remote_addr=address
+    )
+    transport.close()
+
+
+@pytest.mark.parametrize("connect", (open_stream, open_datagram))
+def test_asyncio_connection_is_blocked(listener, connect):
+    # The proactor event loop on Windows connects with `ConnectEx()` (`WSAConnect()` for datagrams)
+    # and never calls `socket.socket.connect`, so it used to get past the guard.
+    address = listener.getsockname()
+    with blocking_context(), pytest.raises(RuntimeError, match=r"^Network is disabled for host '127\.0\.0\.1'$"):
+        run_on_default_event_loop(connect, address)
+    # The guard is removed together with the blocking context
+    run_on_default_event_loop(connect, address)
+
+
+@pytest.mark.parametrize("kwargs", ({"allowed_hosts": ["127.0.0.1"]}, {"allow_private_ips": True}))
+@pytest.mark.parametrize("connect", (open_stream, open_datagram))
+def test_asyncio_connection_to_allowed_host(listener, connect, kwargs):
+    with blocking_context(**kwargs):
+        run_on_default_event_loop(connect, listener.getsockname())
+
+
 def test_socketpair_exemption_does_not_leak_to_other_threads(monkeypatch):
     # The exemption is thread-local on purpose: a module-level flag would unblock every other
     # thread's connections for as long as one thread sits inside `socketpair()`.
