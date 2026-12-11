@@ -55,6 +55,9 @@ except ImportError:
 _original_connect = socket.socket.connect
 _original_connect_ex = socket.socket.connect_ex
 _original_socketpair = socket.socketpair
+# asyncio's proactor event loop, the default on Windows, connects with `ConnectEx()` and never calls
+# `socket.socket.connect`, so it has a guard of its own. Set by the first `block_socket()` call there.
+_original_proactor_connect: Callable[..., Any] | None = None
 
 # `socket.socketpair()` is emulated on Windows with a real loopback `connect()`, and asyncio builds
 # every event loop's self-pipe that way. Without an exemption the guard blocks the event loop
@@ -144,12 +147,48 @@ def block_socket(allowed_hosts: list[str] | None = None, allow_private_ips: bool
     socket.socket.connect = make_network_guard(_original_connect, allowed_hosts, allow_private_ips)  # type: ignore[method-assign]
     socket.socket.connect_ex = make_network_guard(_original_connect_ex, allowed_hosts, allow_private_ips)  # type: ignore[method-assign]
     socket.socketpair = make_socketpair_guard(_original_socketpair)
+    block_proactor(allowed_hosts, allow_private_ips)
 
 
 def unblock_socket() -> None:
     socket.socket.connect = _original_connect  # type: ignore[method-assign]
     socket.socket.connect_ex = _original_connect_ex  # type: ignore[method-assign]
     socket.socketpair = _original_socketpair
+    unblock_proactor()
+
+
+def block_proactor(allowed_hosts: list[str] | None = None, allow_private_ips: bool = False) -> None:
+    """Guard the connections of asyncio's proactor event loop. No-op outside Windows."""
+    global _original_proactor_connect
+    if sys.platform == "win32":
+        # Imported here to keep asyncio out of the plugin's import time
+        from asyncio.windows_events import IocpProactor
+
+        if _original_proactor_connect is None:
+            _original_proactor_connect = IocpProactor.connect
+        IocpProactor.connect = make_proactor_guard(  # type: ignore[method-assign]
+            _original_proactor_connect, allowed_hosts, allow_private_ips
+        )
+
+
+def unblock_proactor() -> None:
+    if sys.platform == "win32" and _original_proactor_connect is not None:
+        from asyncio.windows_events import IocpProactor
+
+        IocpProactor.connect = _original_proactor_connect  # type: ignore[method-assign]
+
+
+def make_proactor_guard(
+    original_func: Callable[..., Any], allowed_hosts: list[str] | None = None, allow_private_ips: bool = False
+) -> Callable[..., Any]:
+    def proactor_guard(self: Any, conn: socket.socket, address: Any) -> Any:
+        def connect(conn: socket.socket, address: Any) -> Any:
+            return original_func(self, conn, address)
+
+        # `IocpProactor.connect` takes the socket as an argument, the socket methods take it as `self`
+        return make_network_guard(connect, allowed_hosts, allow_private_ips)(conn, address)
+
+    return proactor_guard
 
 
 def make_network_guard(
