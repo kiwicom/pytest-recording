@@ -10,7 +10,7 @@ from typing import Any
 from _pytest.config import Config
 from _pytest.mark.structures import Mark
 from vcr import VCR
-from vcr.cassette import CassetteContextDecorator
+from vcr.cassette import Cassette, CassetteContextDecorator
 from vcr.persisters.filesystem import FilesystemPersister
 from vcr.serialize import deserialize
 
@@ -85,14 +85,8 @@ def use_cassette(
     if "record_mode" in merged_config:
         record_mode = merged_config["record_mode"]
     path_transformer = get_path_transformer(merged_config)
-    if record_mode == "rewrite":
-        path = path_transformer(os.path.join(vcr_cassette_dir, default_cassette))
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            warnings.warn(f"Failed to remove cassette {path!r}: {exc}", stacklevel=2)
+    rewrite = record_mode == "rewrite"
+    if rewrite:
         record_mode = "new_episodes"
         # VCR.py does not know the "rewrite" mode and validates `record_mode`.
         if "record_mode" in merged_config:
@@ -116,6 +110,19 @@ def use_cassette(
     persister = CombinedPersister(extra_paths)
     vcr.register_persister(persister)
     pytestconfig.hook.pytest_recording_configure(config=pytestconfig, vcr=vcr)
+    if rewrite:
+        # Resolve the path once, after VCR has applied any directory or transformer overrides.
+        options = vcr.get_merged_config(path=default_cassette, **merged_config)
+        transform = options.pop("path_transformer")
+        path = transform(default_cassette) if transform else default_cassette
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            warnings.warn(f"Failed to remove cassette {path!r}: {exc}", stacklevel=2)
+        options["path"] = path
+        return Cassette.use(**options)
     return vcr.use_cassette(default_cassette, **merged_config)
 
 
