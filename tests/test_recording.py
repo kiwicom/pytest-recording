@@ -287,6 +287,60 @@ def test_custom_cassette_name(testdir):
     assert cassette.size()
 
 
+def test_rewrite_uses_configured_library_dir(testdir, create_file, get_cassette, ip_cassette):
+    # The extra cassette has the same name as the default, but lives in the module directory.
+    extra = create_file("cassettes/test_rewrite_uses_configured_library_dir/test_example.yaml", ip_cassette)
+    default = create_file("custom/test_example.yaml", get_cassette)
+    testdir.makepyfile(
+        """
+        import pytest
+
+        @pytest.fixture
+        def vcr_config():
+            return {"cassette_library_dir": "custom"}
+
+        @pytest.mark.vcr("test_example.yaml")
+        def test_example(vcr):
+            assert [request.path for request in vcr.requests] == ["/ip"]
+        """
+    )
+
+    result = testdir.runpytest("--record-mode=rewrite")
+    result.assert_outcomes(passed=1)
+    assert extra.read() == ip_cassette
+    assert not default.exists()
+
+
+def test_rewrite_uses_hook_path_once(testdir, create_file, get_cassette):
+    cassette = create_file("cassettes/test_rewrite_uses_hook_path_once/renamed.yaml", get_cassette)
+    testdir.makeconftest(
+        """
+        from vcr.persisters.filesystem import FilesystemPersister
+
+        def pytest_recording_configure(config, vcr):
+            def rename(path):
+                assert path == "test_example"
+                return "renamed.yaml"
+
+            vcr.path_transformer = rename
+            vcr.register_persister(FilesystemPersister)
+        """
+    )
+    testdir.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.vcr
+        def test_example(vcr):
+            assert not vcr.requests
+        """
+    )
+
+    result = testdir.runpytest("--record-mode=rewrite")
+    result.assert_outcomes(passed=1)
+    assert not cassette.exists()
+
+
 def test_rewrite_warns_when_cassette_cannot_be_removed(testdir):
     # A directory in place of the cassette makes `os.remove` fail with an error other than "not found"
     testdir.mkdir("cassettes").mkdir("test_rewrite_warns_when_cassette_cannot_be_removed").mkdir("test_rewrite.yaml")

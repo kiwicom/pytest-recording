@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- In `rewrite` mode, remove the default cassette at the path VCR resolves. A custom cassette directory could cause a different file with the same name to be deleted.
+
 ## [0.15.0] - 2026-11-15
 
 ### Added
