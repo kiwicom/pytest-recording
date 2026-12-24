@@ -1,9 +1,10 @@
 import hashlib
 import os
 import warnings
+from collections import ChainMap
 from collections.abc import Callable
 from dataclasses import dataclass
-from itertools import chain, starmap
+from itertools import chain
 from types import ModuleType
 from typing import Any
 
@@ -31,14 +32,15 @@ except (AttributeError, ValueError, OSError):
     MAX_FILENAME_LEN = 255
 
 
-def load_cassette(cassette_path: str, serializer: ModuleType) -> tuple[list[Any], list[Any]]:
+def load_cassette(cassette_path: str, serializer: ModuleType) -> tuple[list[Any], list[Any], dict[str, Any]]:
     try:
         with open(cassette_path, encoding="utf8") as f:
             cassette_content = f.read()
     except OSError:
-        return [], []
-    content: tuple[list[Any], list[Any]] = deserialize(cassette_content, serializer)
-    return content
+        return [], [], {}
+    # VCR.py >=9.3 returns metadata as the third item if the cassette has any
+    requests, responses, *metadata = deserialize(cassette_content, serializer)
+    return requests, responses, metadata[0] if metadata else {}
 
 
 @dataclass
@@ -47,18 +49,21 @@ class CombinedPersister(FilesystemPersister):  # type: ignore[misc]
 
     extra_paths: list[str]
 
-    def load_cassette(self, cassette_path: str, serializer: ModuleType) -> tuple[list[Any], list[Any]]:
+    def load_cassette(self, cassette_path: str, serializer: ModuleType) -> tuple[Any, ...]:
         all_paths = chain.from_iterable(((cassette_path,), self.extra_paths))
-        # Pairs of 2 lists per cassettes:
+        # Requests, responses and metadata per cassette:
         all_content = (load_cassette(path, serializer) for path in unique(all_paths))
-        # Two iterators from all pairs from above: all requests, all responses
+        all_requests, all_responses, all_metadata = zip(*all_content, strict=True)
         # Notes.
         # 1. It is possible to do it with accumulators, for loops and `extend` calls,
         #    but the functional approach is faster
         # 2. It could be done more efficient, but the `deserialize` implementation should be adjusted as well
         #    But it is a private API, which could be changed.
-        requests, responses = starmap(unpack, zip(*all_content, strict=True))
-        requests, responses = list(requests), list(responses)
+        requests, responses = list(unpack(*all_requests)), list(unpack(*all_responses))
+        # The default cassette comes first, so its values take precedence
+        metadata = dict(ChainMap(*all_metadata))
+        if metadata:
+            return requests, responses, metadata
         if not requests or not responses:
             raise CassetteNotFoundError("No cassettes found.")
         return requests, responses

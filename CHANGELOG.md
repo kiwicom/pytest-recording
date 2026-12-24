@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `ValueError: too many values to unpack (expected 2)` when replaying cassettes with metadata stored by VCR.py 9.3+.
+
 ## [0.15.0] - 2026-11-15
 
 ### Added
