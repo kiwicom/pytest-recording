@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 import yaml
+from vcr.cassette import Cassette
 
 
 def test_cassette_recording(testdir):
@@ -559,3 +560,55 @@ def test_with_parametrize(httpbin,data):
         "cassettes/test_long_cassette_name/test_with_parametrize[abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefg...e6273968ceb1173c9b9ca1a67463cdd4.yaml"
     )
     assert cassette_path.size()
+
+
+@pytest.mark.skipif(not hasattr(Cassette, "get_metadata"), reason="Cassette metadata requires VCR.py >=9.3")
+@pytest.mark.parametrize(
+    ("default", "extra", "expected"),
+    (
+        ("default", None, "default"),
+        (None, "extra", "extra"),
+        ("default", "extra", "default"),
+    ),
+)
+def test_cassette_metadata(testdir, create_file, get_cassette, default, extra, expected):
+    # When the default and / or the extra cassette contains metadata
+    for name, token in (("test_network", default), ("extra", extra)):
+        if token is not None:
+            create_file(
+                f"cassettes/test_cassette_metadata/{name}.yaml", f"{get_cassette}\nmetadata: {{token: {token}}}"
+            )
+    testdir.makepyfile(
+        f"""
+import pytest
+import requests
+
+@pytest.mark.vcr("extra.yaml")
+def test_network(vcr):
+    assert vcr.get_metadata("token", "new") == "{expected}"
+    assert requests.get("http://httpbin.org/get").text == '{{"get": true}}'
+    """
+    )
+
+    # Then it should be available on replay and the default cassette should take precedence
+    result = testdir.runpytest()
+    result.assert_outcomes(passed=1)
+
+
+@pytest.mark.skipif(not hasattr(Cassette, "get_metadata"), reason="Cassette metadata requires VCR.py >=9.3")
+def test_cassette_metadata_without_interactions(testdir, create_file):
+    create_file(
+        "cassettes/test_cassette_metadata_without_interactions/test_metadata.yaml",
+        "version: 1\ninteractions: []\nmetadata: {token: default}",
+    )
+    testdir.makepyfile(
+        """
+import pytest
+
+@pytest.mark.vcr
+def test_metadata(vcr):
+    assert vcr.get_metadata("token", "new") == "default"
+    """
+    )
+    result = testdir.runpytest()
+    result.assert_outcomes(passed=1)
