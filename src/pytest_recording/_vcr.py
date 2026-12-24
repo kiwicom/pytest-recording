@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover
     # VCR.py <5
     CassetteNotFoundError = ValueError
 
-from .utils import ConfigType, merge_kwargs, unique, unpack
+from .utils import ConfigType, unique, unpack
 
 try:
     # Try to get max filename length on Unix-like systems
@@ -69,12 +69,10 @@ def use_cassette(
     vcr_cassette_dir: str,
     record_mode: str,
     markers: list[Mark],
-    config: ConfigType,
+    merged_config: ConfigType,
     pytestconfig: Config,
 ) -> CassetteContextDecorator:
     """Create a VCR instance and return an appropriate context manager for the given cassette configuration."""
-    merged_config = merge_kwargs(config, markers)
-
     # Check `default_cassette` to prevent it from being too long.
     suffix = merged_config.get("serializer", ".yaml")
     if len(default_cassette) + len(suffix) > MAX_FILENAME_LEN:

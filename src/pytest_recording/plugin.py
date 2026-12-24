@@ -1,5 +1,5 @@
 import os
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from typing import TYPE_CHECKING, Any, Optional
 
 import pytest
@@ -47,6 +47,9 @@ def pytest_addoption(parser: Parser) -> None:
         choices=RECORD_MODES,
         help='VCR.py record mode. Default to "none".',
     )
+    require_all_played_help = "Fail if a replay-only cassette has unused interactions after a successful test."
+    group.addoption("--vcr-require-all-played", action="store_true", help=require_all_played_help)
+    parser.addini("vcr_require_all_played", help=require_all_played_help, type="bool", default=False)
     group.addoption(
         "--block-network",
         action="store_true",
@@ -158,6 +161,16 @@ def block_network(request: SubRequest, record_mode: str, vcr_markers: list[Mark]
         yield
 
 
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, Any, None]:
+    # Read the report after pytest has classified strict XPASS as a failure.
+    outcome = yield
+    report: pytest.TestReport = outcome.get_result()
+    # pytest 6 has no item.stash. Reset the flag on setup for reruns of the same item.
+    if report.when != "teardown":
+        item._recording_call_passed = report.when == "call" and report.passed  # type: ignore[attr-defined]
+
+
 @pytest.fixture(autouse=True)
 def vcr(
     request: SubRequest,
@@ -175,15 +188,33 @@ def vcr(
 
         config = request.getfixturevalue("vcr_config")
         default_cassette = request.getfixturevalue("default_cassette_name")
+        merged_config = merge_kwargs(config, vcr_markers)
+        require_all_played = merged_config.pop(
+            "require_all_played",
+            pytestconfig.getoption("--vcr-require-all-played") or pytestconfig.getini("vcr_require_all_played"),
+        )
         with use_cassette(
             default_cassette,
             vcr_cassette_dir,
             record_mode,
             vcr_markers,
-            config,
+            merged_config,
             pytestconfig,
         ) as cassette:
             yield cassette
+            # Dependent fixtures may replay requests in their teardown. Check just before closing.
+            if (
+                require_all_played
+                and getattr(request.node, "_recording_call_passed", False)
+                and cassette.write_protected
+            ):
+                unused = sum(cassette.play_counts.get(i, 0) == 0 for i in range(len(cassette)))
+                if unused:
+                    pytest.fail(
+                        f"{unused} of {len(cassette)} recorded interactions in cassette {cassette._path} were never replayed. "
+                        "Re-record the cassette if the test no longer makes those requests.",
+                        pytrace=False,
+                    )
     else:
         yield None
 

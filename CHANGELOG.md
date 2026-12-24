@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `--vcr-require-all-played` and the `vcr_require_all_played` ini option to report unused interactions in replay-only cassettes. Override either with `require_all_played` in `vcr_config` or the VCR marker. [#235]
+
 ## [0.15.0] - 2026-11-15
 
 ### Added
@@ -261,6 +265,7 @@
 [0.3.0]: https://github.com/kiwicom/pytest-recording/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/kiwicom/pytest-recording/compare/v0.1.0...v0.2.0
 
+[#235]: https://github.com/kiwicom/pytest-recording/issues/235
 [#212]: https://github.com/kiwicom/pytest-recording/issues/212
 [#205]: https://github.com/kiwicom/pytest-recording/pull/205
 [#198]: https://github.com/kiwicom/pytest-recording/issues/198
