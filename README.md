@@ -190,6 +190,16 @@ Or via command-line option:
 pytest --record-mode=rewrite tests/
 ```
 
+### Checking for unused interactions
+
+Run `pytest --vcr-require-all-played` to catch recordings that have gone stale when a test stops making a request.
+This is off by default. Use `@pytest.mark.vcr(require_all_played=True)` to enable it for one test, or
+`@pytest.mark.vcr(require_all_played=False)` to opt out when the flag is set.
+
+Only replay-only cassettes (`none`, or `once` with an existing recording) are checked. If the test body succeeds,
+any interactions left unused after dependent fixtures finish cause a teardown error. Skipped and failed tests
+keep their original outcome. The check does not rewrite the cassette.
+
 ### Blocking network access
 
 To have more confidence that your tests will not go over the wire, you can block it with `pytest.mark.block_network` mark:

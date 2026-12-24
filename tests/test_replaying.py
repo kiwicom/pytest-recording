@@ -14,6 +14,146 @@ def test_no_cassette_vcr_used():
         requests.get("http://localhost/get")
 
 
+@pytest.mark.parametrize("mode", ["none", "once"])
+def test_require_all_played(testdir, get_response_cassette, ip_response_cassette, mode):
+    testdir.makepyfile(
+        f'''
+import pytest
+import requests
+
+@pytest.mark.vcr(r"{get_response_cassette}", r"{ip_response_cassette}")
+def test_partial():
+    requests.get("http://httpbin.org/get")
+'''
+    )
+    result = testdir.runpytest("--vcr-require-all-played", f"--record-mode={mode}")
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*1 of 2 recorded interactions*test_partial.yaml*never replayed*"])
+
+
+def test_require_all_played_new_cassette(testdir):
+    testdir.makepyfile(
+        """
+        import pytest
+        import requests
+
+        @pytest.mark.vcr(record_mode="once")
+        def test_first_recording(httpbin):
+            requests.get(httpbin.url + "/get")
+        """
+    )
+    testdir.runpytest("--vcr-require-all-played").assert_outcomes(passed=1)
+    assert testdir.tmpdir.join("cassettes/test_require_all_played_new_cassette/test_first_recording.yaml").size()
+
+
+def test_require_all_played_config(testdir, get_response_cassette):
+    testdir.makepyfile(
+        f'''
+import pytest
+
+pytestmark = pytest.mark.vcr(r"{get_response_cassette}")
+
+@pytest.fixture
+def vcr_config():
+    return {{"require_all_played": True}}
+
+def test_strict(vcr):
+    vcr.play_counts[0] = 0
+
+@pytest.mark.vcr(require_all_played=False)
+def test_exempt():
+    pass
+'''
+    )
+    result = testdir.runpytest()
+    result.assert_outcomes(passed=2, errors=1)
+    result.stdout.fnmatch_lines(["*1 of 1 recorded interactions*test_strict.yaml*never replayed*"])
+
+
+def test_require_all_played_marker(testdir, get_response_cassette):
+    testdir.makepyfile(
+        f'''
+import pytest
+
+pytestmark = pytest.mark.vcr(r"{get_response_cassette}")
+
+def test_default():
+    pass
+
+@pytest.mark.vcr(require_all_played=True)
+def test_strict():
+    pass
+'''
+    )
+    result = testdir.runpytest()
+    result.assert_outcomes(passed=2, errors=1)
+    result.stdout.fnmatch_lines(["*1 of 1 recorded interactions*test_strict.yaml*never replayed*"])
+
+
+def test_require_all_played_after_fixture_teardown(testdir, get_response_cassette):
+    testdir.makepyfile(
+        f'''
+import pytest
+import requests
+
+@pytest.fixture
+def vcr(vcr):
+    yield vcr
+    requests.get("http://httpbin.org/get")
+
+@pytest.mark.vcr(r"{get_response_cassette}")
+def test_cleanup(vcr):
+    pass
+'''
+    )
+    testdir.runpytest("--vcr-require-all-played").assert_outcomes(passed=1)
+
+
+def test_require_all_played_strict_xpass(testdir, get_response_cassette):
+    testdir.makepyfile(
+        f'''
+import pytest
+
+@pytest.mark.vcr(r"{get_response_cassette}")
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+def test_unexpected_pass():
+    pass
+'''
+    )
+    result = testdir.runpytest("--vcr-require-all-played")
+    result.assert_outcomes(failed=1, errors=0)
+    assert "[XPASS(strict)]" in result.stdout.str()
+
+
+def test_require_all_played_exclusions(testdir, get_response_cassette):
+    testdir.makepyfile(
+        f'''
+import pytest
+
+pytestmark = pytest.mark.vcr(r"{get_response_cassette}")
+
+@pytest.mark.vcr(require_all_played=False)
+def test_opt_out():
+    pass
+
+@pytest.mark.vcr(record_mode="all")
+def test_all():
+    pass
+
+@pytest.mark.vcr(record_mode="new_episodes")
+def test_new_episodes():
+    pass
+
+def test_skip():
+    pytest.skip()
+
+def test_failure():
+    pytest.fail("original failure")
+'''
+    )
+    testdir.runpytest("--vcr-require-all-played").assert_outcomes(passed=3, skipped=1, failed=1)
+
+
 def test_combine_cassettes(testdir, get_response_cassette, ip_response_cassette):
     testdir.makepyfile(
         f"""
