@@ -70,6 +70,44 @@ def test_exempt():
     result.stdout.fnmatch_lines(["*1 of 1 recorded interactions*test_strict.yaml*never replayed*"])
 
 
+@pytest.mark.parametrize(
+    "ini_value, args, errors",
+    [("true", (), 1), ("false", (), 0), ("false", ("--vcr-require-all-played",), 1)],
+)
+def test_require_all_played_ini(testdir, get_response_cassette, ini_value, args, errors):
+    testdir.makeini(f"[pytest]\nvcr_require_all_played = {ini_value}")
+    testdir.makepyfile(
+        f'''
+import pytest
+
+pytestmark = pytest.mark.vcr(r"{get_response_cassette}")
+
+@pytest.fixture
+def vcr_config():
+    return {{"filter_headers": ["authorization"]}}
+
+def test_inherited():
+    pass
+
+@pytest.mark.vcr(require_all_played=False)
+def test_marker_opt_out():
+    pass
+
+class TestOverride:
+    @pytest.fixture
+    def vcr_config(self):
+        return {{"require_all_played": False}}
+
+    def test_fixture_opt_out(self):
+        pass
+'''
+    )
+    result = testdir.runpytest("--strict-config", *args)
+    result.assert_outcomes(passed=3, errors=errors)
+    if errors:
+        result.stdout.fnmatch_lines(["*1 of 1 recorded interactions*test_inherited.yaml*never replayed*"])
+
+
 def test_require_all_played_marker(testdir, get_response_cassette):
     testdir.makepyfile(
         f'''

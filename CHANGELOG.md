@@ -4,7 +4,7 @@
 
 ### Added
 
-- `--vcr-require-all-played` and the `require_all_played` VCR marker option to report unused interactions in replay-only cassettes. [#235]
+- `--vcr-require-all-played` and the `vcr_require_all_played` ini option to report unused interactions in replay-only cassettes. Override either with `require_all_played` in `vcr_config` or the VCR marker. [#235]
 
 ## [0.15.0] - 2026-11-15
 

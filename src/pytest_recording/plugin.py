@@ -47,11 +47,9 @@ def pytest_addoption(parser: Parser) -> None:
         choices=RECORD_MODES,
         help='VCR.py record mode. Default to "none".',
     )
-    group.addoption(
-        "--vcr-require-all-played",
-        action="store_true",
-        help="Fail if a replay-only cassette has unused interactions after a successful test.",
-    )
+    require_all_played_help = "Fail if a replay-only cassette has unused interactions after a successful test."
+    group.addoption("--vcr-require-all-played", action="store_true", help=require_all_played_help)
+    parser.addini("vcr_require_all_played", help=require_all_played_help, type="bool", default=False)
     group.addoption(
         "--block-network",
         action="store_true",
@@ -191,7 +189,10 @@ def vcr(
         config = request.getfixturevalue("vcr_config")
         default_cassette = request.getfixturevalue("default_cassette_name")
         merged_config = merge_kwargs(config, vcr_markers)
-        require_all_played = merged_config.pop("require_all_played", pytestconfig.getoption("--vcr-require-all-played"))
+        require_all_played = merged_config.pop(
+            "require_all_played",
+            pytestconfig.getoption("--vcr-require-all-played") or pytestconfig.getini("vcr_require_all_played"),
+        )
         with use_cassette(
             default_cassette,
             vcr_cassette_dir,

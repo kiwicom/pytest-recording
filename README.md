@@ -193,8 +193,17 @@ pytest --record-mode=rewrite tests/
 ### Checking for unused interactions
 
 Run `pytest --vcr-require-all-played` to catch recordings that have gone stale when a test stops making a request.
-This is off by default. Use `@pytest.mark.vcr(require_all_played=True)` to enable it for one test, or
-`@pytest.mark.vcr(require_all_played=False)` to opt out when the flag is set.
+The check is off by default. To enable it for the whole project, add this to `pytest.ini`:
+
+```ini
+[pytest]
+vcr_require_all_played = true
+```
+
+Overriding the `vcr_config` fixture keeps the project default unless you explicitly set `require_all_played`.
+The command-line flag enables the check even if the ini option is false. An explicit `require_all_played` in
+`vcr_config` overrides both settings. The marker takes precedence over all three: use
+`@pytest.mark.vcr(require_all_played=False)` to opt out for one test, or `True` to opt in.
 
 Only replay-only cassettes (`none`, or `once` with an existing recording) are checked. If the test body succeeds,
 any interactions left unused after dependent fixtures finish cause a teardown error. Skipped and failed tests
